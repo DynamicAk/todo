@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f8f9fc">
+<meta name="description" content="A simple personal to-do list.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icon-192.png">
+<link rel="icon" href="./icon-192.png">
+<title>My Tasks</title>
+<style>
+:root{color-scheme:light;--bg:#f8f9fc;--surface:#fff;--text:#191b29;--muted:#777b89;--line:#e2e5ec;--accent:#6653ce;--accent-text:#fff;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text)}
+main{max-width:550px;margin:auto;padding:calc(22px + env(safe-area-inset-top)) 20px calc(100px + env(safe-area-inset-bottom))}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:24px}
+h1{font-size:30px;letter-spacing:-1.2px;margin:0;font-weight:750}
+button,input{font:inherit}
+button{cursor:pointer;-webkit-tap-highlight-color:transparent}
+#install{height:44px;width:44px;display:grid;place-items:center;background:var(--surface);color:var(--accent);border:1px solid var(--line);border-radius:13px}
+#install[hidden]{display:none}
+form{display:flex;align-items:center;gap:8px;background:var(--surface);padding:6px;border:1px solid var(--line);border-radius:15px}
+form:focus-within{border-color:var(--accent);outline:2px solid #6653ce20}
+#task{flex:1;min-width:0;height:44px;border:0;background:transparent;padding:0 10px;color:var(--text);outline:0;font-size:17px}
+#task::placeholder{color:var(--muted)}
+#add{width:46px;height:44px;flex:none;border:0;border-radius:10px;background:var(--accent);color:var(--accent-text);font-size:28px;line-height:1}
+#add:disabled{opacity:.45;cursor:default}
+#count{margin:24px 0 6px;color:var(--muted);font-size:13px;font-weight:600}
+ul{list-style:none;margin:0;padding:0}
+li{display:flex;align-items:center;gap:13px;min-height:62px;padding:11px 2px;border-bottom:1px solid var(--line)}
+li label{display:flex;align-items:center;gap:13px;flex:1;min-width:0;cursor:pointer;padding:3px 0}
+li span{font-size:17px;line-height:1.45;overflow-wrap:anywhere}
+li input{appearance:none;width:24px;height:24px;border:2px solid #a8a9bd;border-radius:7px;margin:0;flex:none;cursor:pointer;background:var(--surface)}
+li input:checked{background:var(--accent);border-color:var(--accent)}
+li input:checked::after{content:"✓";color:white;display:block;text-align:center;font-weight:bold;line-height:20px}
+#empty{text-align:center;color:var(--muted);font-size:15px;margin:76px 0}
+#notice{position:fixed;bottom:calc(16px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:calc(100% - 40px);max-width:510px;background:var(--text);color:var(--bg);padding:10px 12px 10px 16px;border-radius:13px;display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:14px}
+#notice[hidden]{display:none}
+#undo{border:0;background:transparent;color:inherit;font-weight:700;padding:8px}
+#install-help{font-size:14px;color:var(--muted);margin:10px 0}
+#storage-error{color:#9e3c3c;font-size:14px}
+button:focus-visible,li input:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#171820;--surface:#20222c;--text:#f4f4f8;--muted:#a8a8b6;--line:#343642;--accent:#a89aff;--accent-text:#1d173d} }
+</style>
+</head>
+<body>
+<main>
+<header><h1>My Tasks</h1><button type="button" id="install" aria-label="Install app" title="Install app"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></svg></button></header>
+<p id="install-help" hidden>Open your browser menu and choose Install app or Add to Home Screen.</p>
+<form id="form" autocomplete="off">
+<input id="task" type="text" maxlength="500" placeholder="Add a task…" aria-label="New task" required>
+<button id="add" aria-label="Add task" disabled>+</button>
+</form>
+<p id="storage-error" role="alert" hidden>Tasks could not be saved on this device.</p>
+<p id="count" aria-live="polite"></p>
+<ul id="list" aria-label="Pending tasks"></ul>
+<p id="empty">All clear. Add a task to get started.</p>
+</main>
+<div id="notice" hidden><span role="status">Task completed</span><button id="undo" type="button">Undo</button></div>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const KEY='my-tasks-v1';
+let tasks=[],removed=null,undoTimer,installPrompt;
+try{const saved=JSON.parse(localStorage.getItem(KEY)||'[]');if(Array.isArray(saved))tasks=saved.filter(t=>t&&typeof t.id==='string'&&typeof t.text==='string')}catch(e){$('storage-error').hidden=false}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(tasks));$('storage-error').hidden=true}catch(e){$('storage-error').hidden=false}}
+function render(){
+ const list=$('list');list.replaceChildren();
+ tasks.forEach((t,i)=>{
+  const li=document.createElement('li'),label=document.createElement('label'),check=document.createElement('input'),span=document.createElement('span');
+  check.type='checkbox';check.setAttribute('aria-label','Complete '+t.text);span.textContent=t.text;
+  check.addEventListener('change',()=>{removed={task:t,index:i};tasks=tasks.filter(x=>x.id!==t.id);save();render();$('notice').hidden=false;clearTimeout(undoTimer);undoTimer=setTimeout(()=>{$('notice').hidden=true;removed=null},5000)});
+  label.append(check,span);li.append(label);list.append(li)
+ });
+ $('count').textContent=tasks.length?tasks.length+' remaining':'';
+ $('empty').hidden=tasks.length>0
+}
+$('task').addEventListener('input',()=>{$('add').disabled=!$('task').value.trim()});
+$('form').addEventListener('submit',e=>{e.preventDefault();const text=$('task').value.trim();if(!text)return;tasks.push({id:crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random(),text});save();render();$('task').value='';$('add').disabled=true;$('task').focus()});
+$('undo').addEventListener('click',()=>{if(!removed)return;tasks.splice(Math.min(removed.index,tasks.length),0,removed.task);removed=null;clearTimeout(undoTimer);$('notice').hidden=true;save();render()});
+window.addEventListener('storage',e=>{if(e.key===KEY){try{const data=JSON.parse(e.newValue||'[]');if(Array.isArray(data)){tasks=data;render()}}catch{}}});
+const installed=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+$('install').hidden=installed();
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;$('install').hidden=false});
+window.addEventListener('appinstalled',()=>{installPrompt=null;$('install').hidden=true;$('install-help').hidden=true});
+$('install').addEventListener('click',async()=>{if(installPrompt){await installPrompt.prompt();await installPrompt.userChoice;installPrompt=null}else $('install-help').hidden=!$('install-help').hidden});
+if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});
+render();
+</script>
+</body>
+</html>
