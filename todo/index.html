@@ -21,6 +21,14 @@ button,input{font:inherit}
 button{cursor:pointer;-webkit-tap-highlight-color:transparent}
 #install{height:44px;width:44px;display:grid;place-items:center;background:var(--surface);color:var(--accent);border:1px solid var(--line);border-radius:13px}
 #install[hidden]{display:none}
+form[hidden]{display:none}
+.tabs{display:flex;gap:4px;padding:4px;border-radius:13px;background:var(--line);margin-bottom:16px}
+.tabs button{flex:1;min-height:42px;border:0;background:transparent;border-radius:10px;color:var(--muted);font-weight:650;font-size:15px}
+.tabs button[aria-pressed=true]{background:var(--surface);color:var(--text);box-shadow:0 1px 3px #0000000b}
+li.date-group{display:block;border:0;min-height:0;padding:16px 2px 4px;color:var(--muted);font-size:13px;font-weight:650}
+.done-mark{display:grid;place-items:center;width:24px;height:24px;flex:none;background:var(--accent);color:var(--accent-text);border-radius:7px;font-weight:bold}
+.done-task{flex:1;min-width:0}
+.done-time{display:block;font-size:12px;color:var(--muted);margin-top:3px}
 form{display:flex;align-items:center;gap:8px;background:var(--surface);padding:6px;border:1px solid var(--line);border-radius:15px}
 form:focus-within{border-color:var(--accent);outline:2px solid #6653ce20}
 #task{flex:1;min-width:0;height:44px;border:0;background:transparent;padding:0 10px;color:var(--text);outline:0;font-size:17px}
@@ -49,6 +57,7 @@ button:focus-visible,li input:focus-visible{outline:3px solid var(--accent);outl
 <main>
 <header><h1>My Tasks</h1><button type="button" id="install" aria-label="Install app" title="Install app"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></svg></button></header>
 <p id="install-help" hidden>Open your browser menu and choose Install app or Add to Home Screen.</p>
+<nav class="tabs" aria-label="Task views"><button id="pending-tab" type="button" aria-pressed="true">To-do</button><button id="completed-tab" type="button" aria-pressed="false">Completed</button></nav>
 <form id="form" autocomplete="off">
 <input id="task" type="text" maxlength="500" placeholder="Add a task…" aria-label="New task" required>
 <button id="add" aria-label="Add task" disabled>+</button>
@@ -63,15 +72,49 @@ button:focus-visible,li input:focus-visible{outline:3px solid var(--accent);outl
 'use strict';
 const $=id=>document.getElementById(id);
 const KEY='my-tasks-v1';
-let tasks=[],removed=null,undoTimer,installPrompt;
-try{const saved=JSON.parse(localStorage.getItem(KEY)||'[]');if(Array.isArray(saved))tasks=saved.filter(t=>t&&typeof t.id==='string'&&typeof t.text==='string')}catch(e){$('storage-error').hidden=false}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(tasks));$('storage-error').hidden=true}catch(e){$('storage-error').hidden=false}}
+let tasks=[],completed=[],view='pending',removed=null,undoTimer,installPrompt;
+const valid=t=>t&&typeof t.id==='string'&&typeof t.text==='string';
+function load(raw){
+ const saved=JSON.parse(raw||'[]');
+ tasks=(Array.isArray(saved)?saved:Array.isArray(saved?.pending)?saved.pending:[]).filter(valid);
+ completed=(Array.isArray(saved?.completed)?saved.completed:[]).filter(t=>valid(t)&&typeof t.completedAt==='number'&&Number.isFinite(t.completedAt)&&!isNaN(new Date(t.completedAt)));
+}
+try{load(localStorage.getItem(KEY))}catch(e){$('storage-error').hidden=false}
+function save(){try{localStorage.setItem(KEY,JSON.stringify({pending:tasks,completed}));$('storage-error').hidden=true}catch(e){$('storage-error').hidden=false}}
+function dayKey(value){const d=new Date(value);return [d.getFullYear(),d.getMonth()+1,d.getDate()].join('-')}
+function dateLabel(value){
+ const d=new Date(value),now=new Date(),yesterday=new Date(now);yesterday.setDate(yesterday.getDate()-1);
+ if(dayKey(d)===dayKey(now))return 'Today, '+d.toLocaleDateString(undefined,{day:'numeric',month:'short'});
+ if(dayKey(d)===dayKey(yesterday))return 'Yesterday, '+d.toLocaleDateString(undefined,{day:'numeric',month:'short'});
+ return d.toLocaleDateString(undefined,{day:'numeric',month:'long',year:'numeric'});
+}
+function switchView(next){view=next;render()}
+$('pending-tab').addEventListener('click',()=>switchView('pending'));
+$('completed-tab').addEventListener('click',()=>switchView('completed'));
 function render(){
  const list=$('list');list.replaceChildren();
+ const showDone=view==='completed';
+ $('form').hidden=showDone;
+ $('pending-tab').setAttribute('aria-pressed',String(!showDone));
+ $('completed-tab').setAttribute('aria-pressed',String(showDone));
+ list.setAttribute('aria-label',showDone?'Completed tasks':'Pending tasks');
+ if(showDone){
+  let previousDay='';
+  [...completed].sort((a,b)=>b.completedAt-a.completedAt).forEach(t=>{
+   const day=dayKey(t.completedAt);
+   if(day!==previousDay){const group=document.createElement('li');group.className='date-group';const heading=document.createElement('div');heading.setAttribute('role','heading');heading.setAttribute('aria-level','2');heading.textContent=dateLabel(t.completedAt);group.append(heading);list.append(group);previousDay=day}
+   const li=document.createElement('li'),mark=document.createElement('span'),body=document.createElement('div'),name=document.createElement('span'),time=document.createElement('time');
+   mark.className='done-mark';mark.textContent='✓';mark.setAttribute('aria-hidden','true');body.className='done-task';name.textContent=t.text;time.className='done-time';time.dateTime=new Date(t.completedAt).toISOString();time.textContent=new Date(t.completedAt).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});
+   body.append(name,time);li.append(mark,body);list.append(li)
+  });
+  $('count').textContent=completed.length?completed.length+' completed':'';
+  $('empty').textContent='No completed tasks yet.';$('empty').hidden=completed.length>0;return;
+ }
+ $('empty').textContent='All clear. Add a task to get started.';
  tasks.forEach((t,i)=>{
   const li=document.createElement('li'),label=document.createElement('label'),check=document.createElement('input'),span=document.createElement('span');
   check.type='checkbox';check.setAttribute('aria-label','Complete '+t.text);span.textContent=t.text;
-  check.addEventListener('change',()=>{removed={task:t,index:i};tasks=tasks.filter(x=>x.id!==t.id);save();render();$('notice').hidden=false;clearTimeout(undoTimer);undoTimer=setTimeout(()=>{$('notice').hidden=true;removed=null},5000)});
+  check.addEventListener('change',()=>{removed={task:t,index:i};tasks=tasks.filter(x=>x.id!==t.id);completed.push({...t,completedAt:Date.now()});save();render();$('notice').hidden=false;clearTimeout(undoTimer);undoTimer=setTimeout(()=>{$('notice').hidden=true;removed=null},5000)});
   label.append(check,span);li.append(label);list.append(li)
  });
  $('count').textContent=tasks.length?tasks.length+' remaining':'';
@@ -79,8 +122,8 @@ function render(){
 }
 $('task').addEventListener('input',()=>{$('add').disabled=!$('task').value.trim()});
 $('form').addEventListener('submit',e=>{e.preventDefault();const text=$('task').value.trim();if(!text)return;tasks.push({id:crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random(),text});save();render();$('task').value='';$('add').disabled=true;$('task').focus()});
-$('undo').addEventListener('click',()=>{if(!removed)return;tasks.splice(Math.min(removed.index,tasks.length),0,removed.task);removed=null;clearTimeout(undoTimer);$('notice').hidden=true;save();render()});
-window.addEventListener('storage',e=>{if(e.key===KEY){try{const data=JSON.parse(e.newValue||'[]');if(Array.isArray(data)){tasks=data;render()}}catch{}}});
+$('undo').addEventListener('click',()=>{if(!removed)return;completed=completed.filter(t=>t.id!==removed.task.id);if(!tasks.some(t=>t.id===removed.task.id))tasks.splice(Math.min(removed.index,tasks.length),0,removed.task);removed=null;clearTimeout(undoTimer);$('notice').hidden=true;save();render()});
+window.addEventListener('storage',e=>{if(e.key===KEY){try{load(e.newValue);removed=null;clearTimeout(undoTimer);$('notice').hidden=true;render()}catch{}}});
 const installed=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
 $('install').hidden=installed();
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;$('install').hidden=false});
